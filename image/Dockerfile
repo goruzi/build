@@ -24,6 +24,10 @@ RUN apk add --no-cache sqlite-dev sqlite \
 # duckdb 的扩展头
 COPY deps/duckdb.h deps/duckdb_extension.h /usr/local/include/
 
+# ——— **Go**（ruzi 里没有 ⇒ 全局镜像补上：rust + zig + go + c 一个镜像）———
+#     镜像按 digest 钉死 ⇒ Go 的版本也就跟着钉死
+RUN apk add --no-cache go
+
 # ——— 确定性打包要用的（bsdtar 不行 ⇒ GNU tar）———
 RUN apk add --no-cache tar coreutils xz
 
@@ -37,6 +41,7 @@ RUN { \
       echo "rustc=$(rustc --version)"; \
       echo "cargo=$(cargo --version)"; \
       echo "zig=$(zig version)"; \
+      echo "go=$(go version 2>/dev/null | head -1)"; \
       echo "tar=$(tar --version | head -1)"; \
       echo "sqlite=$(sqlite3 --version 2>/dev/null || echo '(头)')"; \
     } > /usr/local/share/goruzi-toolchain.txt

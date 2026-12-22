@@ -7,6 +7,9 @@
 # 改成「按 URL + sha256 装」⇒ 输入全部钉死 ⇒ 镜像可从这份清单重建。
 # （rust 走 rustup：按版本装，rustup 自带 dist 的 sha256 校验 ⇒ 这里只记版本。）
 #
+# base 镜像（Debian 12 + rust + zig + 基础工具）在 **x-cmd-pkgbuild/base**
+# ⇒ 它的输入清单在那边（image/inputs.txt），本镜像是 base + go + sqlite/duckdb 的头
+#
 # —— 多架构：每个架构一份镜像（同一个 tag，manifest list）⇒ **每个架构各一份输入清单**
 #    （本文件记的是 linux/x86_64；linux/arm64 的 zig tarball 见下）
 

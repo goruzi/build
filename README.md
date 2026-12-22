@@ -50,6 +50,16 @@ python3 "$GORUZI/tools/gen_manifest.py" --spec "$VDIR/capability.json" \
 | `GORUZI_CARGO_VOLUME` | `goruzi-cargo` | cargo registry 缓存卷（跨项目共用） |
 | `GORUZI_ZIG_VOLUME` | `goruzi-zig-cache` | zig 缓存卷 |
 
+## 第一个用户：resvg（已经切过来了 ✓）
+
+`x-cmd-pkgbuild/resvg` 的 `build.sh` / `matrix.sh` / `test/repro.sh` 现在都从这里取：
+
+- 镜像 digest、epoch、缓存卷、矩阵 ⇒ `lib/common.sh`
+- 确定性 tar ⇒ `lib/package.sh`
+- 清单 ⇒ `tools/gen_manifest.py`
+
+⇒ **重构后五个平台的 sha256 一个字节没变**（可复现的实证）✓ 逐宿主验过 9/9 × 2 平台。
+
 ## 还没做的
 
 - [ ] 矩阵的自定义（现在只有默认矩阵；项目要加变体得能覆盖）

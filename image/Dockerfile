@@ -7,12 +7,16 @@
 # - 镜像自带**工具链清单**（像 SBOM）⇒ /usr/local/share/goruzi-toolchain.txt
 # - **Apple SDK 不进镜像**（licence）⇒ 注入（见 issue #4）
 #
-# 构建：
-#     docker build -t ghcr.io/sumimi-dev/goruzi:v1 image/
+# **多架构**：每个架构构建一份，同一个 tag（manifest list）⇒ 开发机拉自己架构那份
+#     docker buildx build --platform linux/amd64,linux/arm64 \
+#         -t ghcr.io/sumimi-dev/goruzi:v1 image/
 #     docker push ghcr.io/sumimi-dev/goruzi:v1
 #
-# 用法（项目侧）：镜像按 **digest** 引用（tag 会变）：
-#     GORUZI_IMAGE=ghcr.io/sumimi-dev/goruzi@sha256:<digest>
+# 用法（项目侧）：镜像按 **digest** 引用（tag 会变；multi-arch 的 digest 是 manifest list 的）：
+#     GORUZI_IMAGE=ghcr.io/sumimi-dev/goruzi@sha256:<manifest-list digest>
+#
+# **别在 Apple Silicon 上拿 amd64 那份编**：qemu 模拟下 rustc 会崩/极慢（我们踩过）。
+#   ⇒ Apple Silicon 用 arm64 那份（原生），Intel 用 amd64 那份。
 
 FROM ghcr.io/sumimi-dev/ruzi:latest
 
@@ -24,9 +28,34 @@ RUN apk add --no-cache sqlite-dev sqlite \
 # duckdb 的扩展头
 COPY deps/duckdb.h deps/duckdb_extension.h /usr/local/include/
 
-# ——— **Go**（ruzi 里没有 ⇒ 全局镜像补上：rust + zig + go + c 一个镜像）———
-#     镜像按 digest 钉死 ⇒ Go 的版本也就跟着钉死
-RUN apk add --no-cache go
+# ——— 工具链：**按 URL + sha256 装**（不是 apk add —— apk 拿到的是「当时的包」）
+#     版本与校验和见 checksums.txt（那份清单就是复原镜像的依据）
+ARG ZIG_VERSION=0.17.1
+ARG GO_VERSION=1.27.5
+ARG RUST_VERSION=1.100.1
+ARG TARGETARCH=amd64
+
+RUN apk add --no-cache curl xz tar coreutils \
+ && set -eux; cd /tmp \
+ && case "$TARGETARCH" in \
+      amd64) Z=zig-x86_64-linux-${ZIG_VERSION}.tar.xz; ZSUM=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a \
+              G=go${GO_VERSION}.linux-amd64.tar.gz;       GSUM=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;; \
+      arm64) Z=zig-aarch64-linux-${ZIG_VERSION}.tar.xz; ZSUM=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 \
+              G=go${GO_VERSION}.linux-arm64.tar.gz;      GSUM=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;; \
+    esac \
+ && curl -fsSLO "https://ziglang.org/download/${ZIG_VERSION}/$Z" \
+ && curl -fsSLO "https://go.dev/dl/$G" \
+ && echo "$ZSUM  $Z" | sha256sum -c - \
+ && echo "$GSUM  $G" | sha256sum -c - \
+ && tar xf "$Z" && mv zig-*/ /usr/local/zig && ln -sf /usr/local/zig/zig /usr/local/bin/zig \
+ && rm -rf /usr/local/go && tar xf "$G" && mv go /usr/local/go \
+ && ln -sf /usr/local/go/bin/go /usr/local/bin/go \
+ && rm -f "$Z" "$G"
+
+# rust：按版本装（rustup 自带 dist 的 sha256 校验）
+RUN curl -fsSLo /tmp/rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init \
+ && chmod +x /tmp/rustup-init && /tmp/rustup-init -y --no-modify-path --default-toolchain "${RUST_VERSION}" \
+ && rm -f /tmp/rustup-init
 
 # ——— 确定性打包要用的（bsdtar 不行 ⇒ GNU tar）———
 RUN apk add --no-cache tar coreutils xz

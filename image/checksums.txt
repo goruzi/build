@@ -1,0 +1,27 @@
+# goruzi 镜像的**输入清单** —— 复原这个镜像的依据
+#
+# 每个工具：版本 + 来源 URL + sha256。
+# 构建时逐个校验（sha256sum -c）⇒ 不符就失败，不静默继续。
+#
+# 为什么要这份清单：`apk add` 拿到的是「当时的包」⇒ 重跑会变 ⇒ 镜像不可复原。
+# 改成「按 URL + sha256 装」⇒ 输入全部钉死 ⇒ 镜像可从这份清单重建。
+# （rust 走 rustup：按版本装，rustup 自带 dist 的 sha256 校验 ⇒ 这里只记版本。）
+#
+# —— 多架构：每个架构一份镜像（同一个 tag，manifest list）⇒ **每个架构各一份输入清单**
+#    （本文件记的是 linux/x86_64；linux/arm64 的 zig tarball 见下）
+
+# —— zig ——
+# https://ziglang.org/download/0.17.1/shasums.txt
+zig 0.17.1 x86_64-linux   https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz    3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+zig 0.17.1 aarch64-linux  https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz   a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+zig 0.17.1 x86_64-macos   https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz    9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7
+zig 0.17.1 aarch64-macos  https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz   75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+
+# —— go ——
+# https://go.dev/dl/?mode=json
+go 1.27.5 linux-amd64   https://go.dev/dl/go1.27.5.linux-amd64.tar.gz   174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+go 1.27.5 linux-arm64  https://go.dev/dl/go1.27.5.linux-arm64.tar.gz  6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+
+# —— rust ——
+# rustup 自带 dist 的 sha256 校验 ⇒ 这里只记版本
+rust 1.100.1

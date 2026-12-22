@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import struct
 import sys
 
 # 宿主 → (ABI 档, 入口符号, 可选的第二个符号)
@@ -55,6 +56,97 @@ def sha256_of(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+# —— libc 下限：ELF 的 verneed 里写着「这个文件要 glibc 多新」——
+#
+# **自己解析，不调 objdump**：清单常常在 macOS 上生成（那边没有 objdump），
+# 而 glibc 的版本要求只在 linux 的产物上出现 ⇒ 只需要认 ELF。
+#
+# 取法：SHT_GNU_verneed 段里每个 vernaux 的名字就是版本名（`GLIBC_2.14`），
+# 取其中最大的那个。
+SHT_GNU_VERNEED = 0x6FFFFFFE
+
+
+def _elf_verneed_names(data):
+    """ELF 文件需要的版本名集合（非 ELF 或没有 ⇒ 空集）。"""
+    if len(data) < 64 or data[:4] != b"\x7fELF":
+        return set()
+    is64 = data[4] == 2
+    end = "<" if data[5] == 1 else ">"
+    if is64:
+        e_shoff = struct.unpack_from(end + "Q", data, 0x28)[0]
+        e_shentsize = struct.unpack_from(end + "H", data, 0x3A)[0]
+        e_shnum = struct.unpack_from(end + "H", data, 0x3C)[0]
+    else:
+        e_shoff = struct.unpack_from(end + "I", data, 0x20)[0]
+        e_shentsize = struct.unpack_from(end + "H", data, 0x2E)[0]
+        e_shnum = struct.unpack_from(end + "H", data, 0x30)[0]
+    if not e_shoff or not e_shnum:
+        return set()
+
+    def shdr(i):
+        off = e_shoff + i * e_shentsize
+        if off + e_shentsize > len(data):
+            return None
+        if is64:
+            return (struct.unpack_from(end + "I", data, off + 4)[0],
+                    struct.unpack_from(end + "I", data, off + 0x28)[0],   # sh_link
+                    struct.unpack_from(end + "Q", data, off + 0x18)[0],   # sh_offset
+                    struct.unpack_from(end + "Q", data, off + 0x20)[0])   # sh_size
+        return (struct.unpack_from(end + "I", data, off + 4)[0],
+                struct.unpack_from(end + "I", data, off + 0x18)[0],
+                struct.unpack_from(end + "I", data, off + 0x10)[0],
+                struct.unpack_from(end + "I", data, off + 0x14)[0])
+
+    names = set()
+    for i in range(e_shnum):
+        h = shdr(i)
+        if not h:
+            break
+        sh_type, sh_link, sh_offset, sh_size = h
+        if sh_type != SHT_GNU_VERNEED or not sh_size:
+            continue
+        # 版本名在**链接的那个字符串表**里（sh_link ⇒ .dynstr），不在本段内
+        strh = shdr(sh_link) if sh_link < e_shnum else None
+        if not strh:
+            continue
+        str_base = strh[2]
+
+        # verneed: vn_version(2) vn_cnt(2) vn_file(4) vn_aux(4) vn_next(4)
+        pos = sh_offset
+        while pos and pos + 16 <= len(data):
+            _vn_version, _vn_cnt, _vn_file, vn_aux, vn_next = struct.unpack_from(
+                end + "HHIII", data, pos)
+            aux = pos + vn_aux
+            while aux and aux + 16 <= len(data):
+                _hash, _flags, _other, vna_name, vna_next = struct.unpack_from(
+                    end + "IHHII", data, aux)
+                str_off = str_base + vna_name
+                if 0 <= str_off < len(data):
+                    end_idx = data.find(b"\0", str_off)
+                    name = data[str_off:end_idx].decode("ascii", "replace") if end_idx > 0 else ""
+                    if name.startswith("GLIBC_") and not name.startswith("GLIBC_PRIVATE"):
+                        names.add(name)
+                aux = aux + vna_next if vna_next else 0
+            pos = pos + vn_next if vn_next else 0
+    return names
+
+
+def glibc_required(path):
+    """这个文件最低要 glibc 多新（不是 ELF / 不需要 glibc ⇒ None）。"""
+    with open(path, "rb") as f:
+        data = f.read()
+    best = None
+    for name in _elf_verneed_names(data):
+        parts = name[len("GLIBC_"):].split(".")
+        try:
+            ver = tuple(int(p) for p in parts)
+        except ValueError:
+            continue
+        if best is None or ver > best:
+            best = ver
+    return ".".join(str(x) for x in best) if best else None
 
 
 def classify(rel, spec):
@@ -100,6 +192,7 @@ def main(argv):
 
     artifacts = []
     trees = {}
+    libc_max = {}          # os → 这套产物需要的最高 glibc
     for p in args.platform:
         dirname, os_, arch, build = p.split(":")
         root = dist_root / dirname
@@ -112,7 +205,7 @@ def main(argv):
                 continue
             rel = str(path.relative_to(root))
             role, host, abi = classify(rel, spec)
-            artifacts.append({
+            entry = {
                 "role": role,
                 "host": host,
                 "abi": abi,
@@ -122,7 +215,15 @@ def main(argv):
                 "path": rel,
                 "sha256": sha256_of(path),
                 "size": path.stat().st_size,
-            })
+            }
+            # libc 下限（**信息**：消费者据此判断「我的机器跑不跑得了」）
+            need = glibc_required(path)
+            if need:
+                entry["glibc_required"] = need
+                old = libc_max.get(os_)
+                if old is None or tuple(map(int, need.split("."))) > tuple(map(int, old.split("."))):
+                    libc_max[os_] = need
+            artifacts.append(entry)
 
         tarball = dist_root / f"{dirname}.tar.xz"
         if tarball.is_file():
@@ -177,6 +278,9 @@ def main(argv):
         },
         "artifacts": artifacts,
         "toolchain": toolchain,
+        # —— libc 下限（包级）：linux 这套要 glibc 多新 ——
+        #     消费者查表 ⇒ 装之前就知道跑不跑得了
+        "libc": {os_: {"system": "glibc", "required": v} for os_, v in libc_max.items()},
     }
 
     pathlib.Path(args.out_meta).write_text(

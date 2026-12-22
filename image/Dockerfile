@@ -18,7 +18,7 @@
 # **别在 Apple Silicon 上拿 amd64 那份编**：qemu 模拟下 rustc 会崩/极慢（我们踩过）。
 #   ⇒ Apple Silicon 用 arm64 那份（原生），Intel 用 amd64 那份。
 
-FROM ghcr.io/sumimi-dev/ruzi:latest
+FROM ghcr.io/sumimi-dev/ruzi@sha256:53904915feac964b59b097ebaf8636583a9d09a4c34df3f11507742fa3fabaa0
 
 # ——— 上游的头（现在每个项目自己 vendored ⇒ 该进镜像）———
 # sqlite3 的 amalgamation（只要头，源码 8 MB 不进镜像）
